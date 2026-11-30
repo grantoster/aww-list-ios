@@ -13,7 +13,7 @@ on:
       runner:
         description: "Mac to build on (Apple silicon is much faster; Intel if Apple silicon is out of capacity)"
         type: choice
-        options: [macos-15-intel, macos-15]
+        options: [macos-15-intel, macos-15, macos-26]
         default: macos-15-intel
 
 # A newer run replaces an older one that's still going (no more piling up).
@@ -70,9 +70,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - name: Select newest Xcode 26 (App Store uploads need the iOS 26 SDK)
+      - name: Select newest Xcode (27 when the runner has it, else 26) for the newest iOS SDK
         run: |
-          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          X=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1); [ -n "$X" ] || X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
           echo "Using $X"; sudo xcode-select -s "$X"; xcodebuild -version
       - name: Generate Xcode project
         run: brew install xcodegen && xcodegen generate
@@ -106,9 +106,9 @@ jobs:
       AWW_BUNDLE_ID: ${{ secrets.BUNDLE_ID }}
     steps:
       - uses: actions/checkout@v4
-      - name: Select newest Xcode 26 (App Store uploads need the iOS 26 SDK)
+      - name: Select newest Xcode (27 when the runner has it, else 26) for the newest iOS SDK
         run: |
-          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          X=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1); [ -n "$X" ] || X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
           echo "Using $X"; sudo xcode-select -s "$X"; xcodebuild -version
       - name: Generate Xcode project
         run: brew install xcodegen && xcodegen generate

@@ -271,8 +271,12 @@ final class PhotoScanner: ObservableObject {
                             for k in stride(from: lane, to: list.count, by: lanes) {
                                 if flag.isCancelled { return }
                                 let j = list[k]
-                                let o = completeFingerprint(j.asset, base: j.base, subjectBox: j.box, analyzer: analyzer,
-                                                            manager: manager, network: network)
+                                // Own autorelease pool per photo, like the first step: without it the Vision and image objects of
+                                // thousands of photos pile up on this thread until iOS ends the app for using too much memory.
+                                let o = autoreleasepool {
+                                    completeFingerprint(j.asset, base: j.base, subjectBox: j.box, analyzer: analyzer,
+                                                        manager: manager, network: network)
+                                }
                                 if case .inCloud = o { later.add(j) }
                                 live.add()   // keeps iOS's background task seeing progress
                                 if let (d, f, n) = results.add(o) { Task { @MainActor in library.setFeats(done: d, failed: f); me.extrasDone = max(me.extrasDone, n) } }
