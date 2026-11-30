@@ -52,6 +52,10 @@ enum BackgroundScan {
     }
     static var overnightID: String { bundle + ".scan" }
     static var continuedID: String { bundle + ".continued.scan" }
+    /// Off by default: asking iOS to keep working after you leave shows a "Finding your best photos" progress
+    /// notification the whole time (and "Task failed" if iOS ends it). Overnight scanning while charging is separate.
+    static let continuedKey = "keepScanningInBackground"
+    static var continuedAllowed: Bool { UserDefaults.standard.bool(forKey: continuedKey) }
     static var resultsID: String { bundle + ".claude-results" }
 
     /// While photos are with Claude: ask iOS to wake the app now and then to collect the scores (a quick check, so
@@ -179,7 +183,7 @@ enum BackgroundScan {
     @MainActor static func keepWorking(_ m: AppMode) -> Bool {
         UserDefaults.standard.set(m.rawValue, forKey: workModeKey)   // the overnight run follows the app you use
         // Not in Low Power Mode: it picks up overnight while charging instead.
-        guard #available(iOS 26.0, *), Work.hasWork(m), !ProcessInfo.processInfo.isLowPowerModeEnabled else { return false }
+        guard #available(iOS 26.0, *), continuedAllowed, Work.hasWork(m), !ProcessInfo.processInfo.isLowPowerModeEnabled else { return false }
         if taskOwnsScan || continuedRunning { return true }    // already running or waiting to start
         workMode = m
         let req = BGContinuedProcessingTaskRequest(identifier: continuedID,

@@ -376,6 +376,7 @@ struct ClaudeSection: View {
     /// Shared by both apps: score when the app opens, and score Awwbum and AwwSnap together (both on by default).
     @AppStorage(ScoreBoth.onOpenKey) private var scoreOnOpen = true
     @AppStorage(ScoreBoth.bothKey) private var scoreBoth = true
+    @AppStorage(BackgroundScan.continuedKey) private var keepScanning = false
 
     @ViewBuilder private var keyRows: some View {
         if hasKey {
@@ -418,6 +419,9 @@ struct ClaudeSection: View {
             Toggle("Score automatically when the app opens", isOn: $scoreOnOpen)
             Toggle("Score Awwbum and AwwSnap together", isOn: $scoreBoth)
             Text("Opening the app sends the photos Claude hasn't scored yet (within the Photos to send choice), with nothing to tap. It starts once you've had Claude score photos before. With both apps together, one run scores Awwbum and then AwwSnap; each keeps its own key and photo choices. AwwSnap needs its own API key.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Toggle("Keep working after I leave the app", isOn: $keepScanning)
+            Text("Off: no progress notification while photos are checked or scored. Work pauses a few seconds after you leave the app and picks up when you come back, and overnight while charging. On: iOS keeps going in the background and shows a \"Finding your best photos\" notification until it finishes.")
                 .font(.footnote).foregroundStyle(.secondary)
             let n = library.claudeToSend
             LabeledContent("Not sent yet", value: n == 0 ? "None" : "\(n.formatted()) photos")
