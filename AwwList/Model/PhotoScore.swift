@@ -90,7 +90,7 @@ struct PhotoScore: Codable, Hashable, Identifiable {
     /// analyzed, and held-back ones get a `soft` score for Put back). Older records of those kinds are re-read.
     var flagVersion: Int? = nil
     /// A faint bath/undressed sign (or a bath flag from an older, stricter check): the photo is listed as usual,
-    /// but it and every shot within 10 minutes of it are never sent to Claude.
+    /// but it and every shot within 3 minutes of it are never sent to Claude.
     var privacyHold: Bool? = nil
     /// Grown-up faces found among the faces checked for being a child (0 when none were; nil: not measured yet).
     var adults: Int? = nil

@@ -114,9 +114,12 @@ enum Scorer {
 
     /// Minimum label confidence for a photo to count as having a child in it (unless the precise filter passed).
     static let childThreshold = 0.35
-    /// How long before and after a held-back photo every other shot is held back too: 10 minutes around a
+    /// The window around a possible bath or undressed photo (and around a photo that couldn't be read, a faint bath sign, or
+    /// possible swimwear): 3 minutes before and after.
+    static let quarantineSeconds: TimeInterval = 180
+    /// How long before and after a held-back photo every other shot is held back too: 3 minutes around a
     /// possible bath or undressed photo (the whole session). Swimwear and shirtless are only flags now (see softReasons).
-    static let quarantineWindow: [String: TimeInterval] = ["Bath": 600, "Undressed": 600]
+    static let quarantineWindow: [String: TimeInterval] = ["Bath": quarantineSeconds, "Undressed": quarantineSeconds]
     /// The only checks Apple still decides on its own: possible bath or undressed photos stay off the list (and are
     /// never sent to Claude) unless the user puts them back in Settings.
     static let heldBack: Set<String> = ["Bath", "Undressed"]
@@ -275,7 +278,7 @@ enum Scorer {
     static func ceiling(_ r: Double) -> Int { r < 0.25 ? 4 : r < 0.40 ? 6 : r < 0.50 ? 8 : 10 }
 
     /// Groups photos into moments: shots less than 60 s apart are one moment, but a moment never runs past 2 minutes.
-    /// Everything within 10 minutes of a possible bath or undressed photo is held back too, so one missed frame
+    /// Everything within 3 minutes of a possible bath or undressed photo is held back too, so one missed frame
     /// of a bath burst can't slip onto the list. The best shot wins; ties go to the earlier, then the smaller id.
     /// Every stored photo feeds the quarantine (old versions and hidden ones too); only photos that are shown —
     /// not hidden, and scored by `version` when given — can become moments.
@@ -450,13 +453,13 @@ enum Scorer {
     static func caption(_ s: Signals, date: Date? = nil) -> String { Describe.caption(s, date: date) }
 
     /// Photos that must never be sent to Claude, whatever the user puts back: every possible bath or undressed
-    /// photo (by Apple's check or an earlier Claude verdict) and every shot within 10 minutes of one; every shot
-    /// within 10 minutes of a photo that couldn't be read (so it was never checked); plus, unless the user allows
-    /// it, possible swimwear photos (10 minutes around) and shirtless ones (2 minutes around).
+    /// photo (by Apple's check or an earlier Claude verdict) and every shot within 3 minutes of one; every shot
+    /// within 3 minutes of a photo that couldn't be read (so it was never checked); plus, unless the user allows
+    /// it, possible swimwear photos (3 minutes around) and shirtless ones (2 minutes around).
     /// `removed` holds Claude's removal reasons kept after "Go back to on-device scores only" cleared the verdicts.
     static func neverSend(_ photos: [PhotoScore], allowSwimShirtless: Bool, removed: [String: String] = [:]) -> Set<String> {
-        var windows: [String: TimeInterval] = ["Bath": 600, "Undressed": 600, unavailable: 600]
-        if !allowSwimShirtless { windows["Swimwear"] = 600; windows["Shirtless"] = 120 }
+        var windows: [String: TimeInterval] = ["Bath": quarantineSeconds, "Undressed": quarantineSeconds, unavailable: quarantineSeconds]
+        if !allowSwimShirtless { windows["Swimwear"] = quarantineSeconds; windows["Shirtless"] = 120 }
         let claudeReason = ["bath": "Bath", "undressed": "Undressed"]   // swimsuits are fine (beach photos stay)
         func window(_ p: PhotoScore) -> TimeInterval? {
             let a = windows[p.excluded ?? ""], b = p.claude?.exclude.flatMap { claudeReason[$0] }.flatMap { windows[$0] }
@@ -466,7 +469,7 @@ enum Scorer {
         let sorted = photos.sorted { $0.date < $1.date }
         var out = Set<String>()
         for (i, p) in sorted.enumerated() {
-            guard let w = [window(p), p.privacyHold == true ? 600 : nil].compactMap({ $0 }).max() else { continue }
+            guard let w = [window(p), p.privacyHold == true ? quarantineSeconds : nil].compactMap({ $0 }).max() else { continue }
             out.insert(p.id)
             var j = i - 1
             while j >= 0 && p.date.timeIntervalSince(sorted[j].date) <= w { out.insert(sorted[j].id); j -= 1 }

@@ -63,22 +63,22 @@ final class PrivacyMarks: @unchecked Sendable {
         if let d = try? JSONEncoder().encode(all) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
 
-    /// Whether a photo taken at `date` is near a marked one: 10 minutes for bath, undressed and holds; for swimwear
-    /// (10 minutes) and bare chests (2 minutes) only while swimwear and shirtless photos aren't allowed.
+    /// Whether a photo taken at `date` is near a marked one: 3 minutes for bath, undressed and holds; for swimwear
+    /// (3 minutes) and bare chests (2 minutes) only while swimwear and shirtless photos aren't allowed.
     func blocks(_ date: Date, allowSwimShirtless: Bool) -> Bool {
         let t = date.timeIntervalSinceReferenceDate
         lock.lock(); defer { lock.unlock() }
         loadIfNeeded()
         guard loaded else { return true }   // can't tell yet: treated as near one
-        // First mark at or after t − 600 (binary search), then the few within reach.
+        // First mark at or after t − 180 (binary search), then the few within reach.
         var lo = 0, hi = marks.count
-        while lo < hi { let mid = (lo + hi) / 2; if marks[mid].t < t - 600 { lo = mid + 1 } else { hi = mid } }
+        while lo < hi { let mid = (lo + hi) / 2; if marks[mid].t < t - Scorer.quarantineSeconds { lo = mid + 1 } else { hi = mid } }
         var i = lo
-        while i < marks.count && marks[i].t <= t + 600 {
+        while i < marks.count && marks[i].t <= t + Scorer.quarantineSeconds {
             let m = marks[i], d = abs(m.t - t)
             switch m.kind {
-            case .always: if d <= 600 { return true }
-            case .swimwear: if !allowSwimShirtless && d <= 600 { return true }
+            case .always: if d <= Scorer.quarantineSeconds { return true }
+            case .swimwear: if !allowSwimShirtless && d <= Scorer.quarantineSeconds { return true }
             case .shirtless: if !allowSwimShirtless && d <= 120 { return true }
             }
             i += 1

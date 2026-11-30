@@ -510,7 +510,7 @@ final class ClaudeService: ObservableObject {
     }
 
     /// Whether a moment may be sent right now. Reads the photo library itself (not just the app's records):
-    /// every photo taken within 10 minutes of the moment (the Hidden album is never looked at) must have been checked by the
+    /// every photo taken within 3 minutes of the moment (the Hidden album is never looked at) must have been checked by the
     /// current scorer and read successfully, none of them may make the moment off-limits (Scorer.neverSend), and
     /// no photo within 2 minutes may be one Claude removed (the same burst, however it's grouped now).
     /// Photos outside a Limited Access selection can't be seen, so they can't be checked.
@@ -533,8 +533,8 @@ final class ClaudeService: ObservableObject {
         let o = PHFetchOptions()
         o.includeHiddenAssets = false   // never look in the Hidden album
         o.predicate = NSPredicate(format: "mediaType == %d AND creationDate >= %@ AND creationDate <= %@",
-                                  PHAssetMediaType.image.rawValue, lo.addingTimeInterval(-600) as NSDate,
-                                  hi.addingTimeInterval(600) as NSDate)
+                                  PHAssetMediaType.image.rawValue, lo.addingTimeInterval(-Scorer.quarantineSeconds) as NSDate,
+                                  hi.addingTimeInterval(Scorer.quarantineSeconds) as NSDate)
         var near: [PhotoScore] = [], allChecked = true
         PHAsset.fetchAssets(with: o).enumerateObjects { a, _, stop in
             guard var p = library.photos[a.localIdentifier], p.version == Scorer.version(library.mode),
@@ -701,7 +701,7 @@ final class ClaudeService: ObservableObject {
                     for await (k, d) in group { if let d { out[k] = d }; addNext() }
                     return out
                 }
-                // The last check before anything leaves the phone: every photo taken within 10 minutes must be
+                // The last check before anything leaves the phone: every photo taken within 3 minutes must be
                 // checked, and none may be (or be near) a possible bath photo.
                 if scanner.isScanning || scanner.needsScan { paused = true; break }
                 // Never a photo already with Claude (a batch picked up meanwhile, say): it's paid for once.

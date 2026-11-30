@@ -56,7 +56,7 @@ final class Library: ObservableObject {
     @Published private(set) var listedPhotos = 0
 
     /// Possible bath or undressed photos are listed and scored on the phone, unless the user keeps one out.
-    /// They (and every shot within 10 minutes of one) are never sent to Claude either way.
+    /// They (and every shot within 3 minutes of one) are never sent to Claude either way.
     @Published private(set) var keptOut: Set<String> = []
     /// Photos you added back to the list yourself from a "What's left out" group (faces but no child label, removed
     /// by Claude, hidden by the learned filter, ...). They're listed whatever the checks said.
