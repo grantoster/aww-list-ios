@@ -499,8 +499,8 @@ func analyzePhoto(_ asset: PHAsset, analyzer: Analyzer, manager: PHImageManager,
         var signals = Signals()
         signals.isScreenshot = asset.mediaSubtypes.contains(.photoScreenshot)
         // Photos that look AI-generated or face-retouched (from the file's details) are flagged, not dropped:
-        // they're analyzed like any other photo and listed, and Claude decides.
-        let verdict = signals.isScreenshot ? nil : Provenance.verdict(fileInfo(asset, manager: manager))
+        // they're analyzed like any other photo and listed, and Claude decides. The file's start is read only for
+        // photos that end up on the list (below), since a flag matters for no others.
         var records: [FaceRecord]? = []
         var extrasDeferred = false
         if !signals.isScreenshot {
@@ -563,7 +563,9 @@ func analyzePhoto(_ asset: PHAsset, analyzer: Analyzer, manager: PHImageManager,
         }
         var (raw, excluded) = score(signals)
         var flaggedScore: Double? = nil
-        if let verdict, raw != nil { flaggedScore = raw; raw = nil; excluded = verdict }
+        if raw != nil, !signals.isScreenshot, let verdict = Provenance.verdict(fileInfo(asset, manager: manager)) {
+            flaggedScore = raw; raw = nil; excluded = verdict
+        }
         var poolSoft: Double? = nil
         if mode == .aww, raw == nil, excluded == "No child", Scorer.softScore(signals) == nil, let ps = Scorer.poolScore(signals) {
             excluded = "No child seen"; poolSoft = ps
