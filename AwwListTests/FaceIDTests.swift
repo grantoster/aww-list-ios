@@ -329,15 +329,15 @@ final class AuditFixTests: XCTestCase {
         let t = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let bath = PhotoScore(id: "gone-bath", date: t, raw: nil, excluded: "Bath", age: nil, caption: "")
         marks.add([bath], removed: [:], gone: true)
-        // Photos within 10 minutes of the (now hidden or deleted) bath photo stay blocked; later ones don't.
-        XCTAssertTrue(marks.blocks(t.addingTimeInterval(599), allowSwimShirtless: true))
-        XCTAssertTrue(marks.blocks(t.addingTimeInterval(-599), allowSwimShirtless: true))
-        XCTAssertFalse(marks.blocks(t.addingTimeInterval(700), allowSwimShirtless: true))
+        // Photos within 3 minutes of the (now hidden or deleted) bath photo stay blocked; later ones don't.
+        XCTAssertTrue(marks.blocks(t.addingTimeInterval(179), allowSwimShirtless: true))
+        XCTAssertTrue(marks.blocks(t.addingTimeInterval(-179), allowSwimShirtless: true))
+        XCTAssertFalse(marks.blocks(t.addingTimeInterval(300), allowSwimShirtless: true))
         // Swimwear only while swimwear isn't allowed; a bare chest for 2 minutes.
         let swim = PhotoScore(id: "swim", date: t.addingTimeInterval(10_000), raw: nil, excluded: "Swimwear", age: nil, caption: "")
         marks.add([swim], removed: [:])
-        XCTAssertTrue(marks.blocks(t.addingTimeInterval(10_300), allowSwimShirtless: false))
-        XCTAssertFalse(marks.blocks(t.addingTimeInterval(10_300), allowSwimShirtless: true))
+        XCTAssertTrue(marks.blocks(t.addingTimeInterval(10_150), allowSwimShirtless: false))
+        XCTAssertFalse(marks.blocks(t.addingTimeInterval(10_150), allowSwimShirtless: true))
         // A photo that just couldn't be read leaves no mark while it's still there.
         let unread = PhotoScore(id: "u", date: t.addingTimeInterval(50_000), raw: nil, excluded: Scorer.unavailable, age: nil, caption: "")
         XCTAssertNil(PrivacyMarks.kind(unread, removed: nil))

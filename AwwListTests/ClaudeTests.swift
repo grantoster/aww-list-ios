@@ -72,7 +72,7 @@ final class ClaudeTests: XCTestCase {
             var p = PhotoScore(id: id, date: t.addingTimeInterval(dt), raw: nil, excluded: why, age: .kid, caption: "", version: Scorer.version)
             p.soft = 0.5; return p
         }
-        let ok = PhotoScore(id: "ok", date: t.addingTimeInterval(400), raw: 0.6, excluded: nil, age: .kid, caption: "", version: Scorer.version)
+        let ok = PhotoScore(id: "ok", date: t.addingTimeInterval(150), raw: 0.6, excluded: nil, age: .kid, caption: "", version: Scorer.version)
         for why in ["Water", "Swimwear", "Shirtless", "AI image", "Edited", "Not a camera photo", "No face"] {
             XCTAssertEqual(Set(Scorer.moments(from: [flagged("f", why, 0), ok]).map(\.best.id)), ["f", "ok"], why)
         }
@@ -86,19 +86,22 @@ final class ClaudeTests: XCTestCase {
         // Putting a bath photo back lists it, but it and its whole session still never go to Claude.
         let burst = PhotoScore(id: "burst", date: t.addingTimeInterval(10), raw: 0.7, excluded: nil, age: .kid, caption: "", version: Scorer.version)
         let never = Scorer.neverSend([bath, burst, ok], allowSwimShirtless: false)
-        XCTAssertEqual(never, ["bath", "burst", "ok"])   // ok is 400 s later, inside the 10 minutes
+        XCTAssertEqual(never, ["bath", "burst", "ok"])   // ok is 150 s later, inside the 3 minutes
         XCTAssertEqual(Set(Scorer.moments(from: [bath, burst, ok], putBack: ["bath"]).flatMap(\.ids)), ["bath", "burst", "ok"])
+        // Past the 3 minutes a shot is not held back.
+        let later = PhotoScore(id: "later", date: t.addingTimeInterval(200), raw: 0.6, excluded: nil, age: .kid, caption: "", version: Scorer.version)
+        XCTAssertEqual(Scorer.neverSend([bath, burst, later], allowSwimShirtless: false), ["bath", "burst"])
         // A photo with no score isn't listed; its neighbors are (they're only kept from Claude).
         XCTAssertEqual(Scorer.moments(from: [undressed, ok.withDate(t.addingTimeInterval(60))], putBack: ["u"]).map(\.best.id), ["ok"])
-        // A never-send hold (faint bath sign, or an older bath flag) blocks its 10 minutes even with no flag now.
+        // A never-send hold (faint bath sign, or an older bath flag) blocks its 3 minutes even with no flag now.
         var held = PhotoScore(id: "hold", date: t, raw: 0.7, excluded: nil, age: .kid, caption: "", version: Scorer.version)
         held.privacyHold = true
         XCTAssertEqual(Scorer.neverSend([held, burst], allowSwimShirtless: true), ["hold", "burst"])
-        // Swimwear: listed, but not sent (nor the 10 minutes around it) unless allowed.
+        // Swimwear: listed, but not sent (nor the 3 minutes around it) unless allowed.
         let swim = flagged("swim", "Swimwear", 0)
         XCTAssertEqual(Scorer.neverSend([swim, burst, ok], allowSwimShirtless: false), ["swim", "burst", "ok"])
         XCTAssertTrue(Scorer.neverSend([swim, burst, ok], allowSwimShirtless: true).isEmpty)
-        // Claude's own bath call, or a photo that couldn't be read, also blocks the 10 minutes around it.
+        // Claude's own bath call, or a photo that couldn't be read, also blocks the 3 minutes around it.
         var claudeBath = PhotoScore(id: "cb", date: t, raw: 0.6, excluded: nil, age: .kid, caption: "", version: Scorer.version)
         claudeBath.claude = ClaudeVerdict(score: 1, caption: "", exclude: "bath", model: "m", rubric: Claude.rubric)
         XCTAssertEqual(Scorer.neverSend([claudeBath, burst], allowSwimShirtless: true), ["cb", "burst"])

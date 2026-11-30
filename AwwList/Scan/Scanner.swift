@@ -480,7 +480,7 @@ func analyzePhoto(_ asset: PHAsset, analyzer: Analyzer, manager: PHImageManager,
     func keepOld() -> PhotoOutcome? {
         guard var old = restamp[asset.localIdentifier] else { return nil }
         // A photo that needs the shirtless re-check and can't be read: treat it as unreadable (never listed, guards
-        // the 10 minutes around it, retried about once a day) rather than as checked.
+        // the 3 minutes around it, retried about once a day) rather than as checked.
         if Scorer.needsShirtlessRecheck(old) {
             return .done(PhotoScore(id: old.id, date: old.date, raw: nil, excluded: Scorer.unavailable, age: nil,
                                     caption: "", version: Scorer.version(mode)))
