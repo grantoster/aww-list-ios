@@ -970,6 +970,8 @@ struct KeySetupView: View {
             // How many photos there are (a quick count, not a scan; the Hidden album isn't included).
             let o = PHFetchOptions()
             o.includeHiddenAssets = false
+            o.predicate = NSPredicate(format: "mediaType == %d AND (mediaSubtypes & %d) == 0",
+                                      PHAssetMediaType.image.rawValue, PHAssetMediaSubtype.photoScreenshot.rawValue)
             photoCount = PHAsset.fetchAssets(with: .image, options: o).count
         }
     }

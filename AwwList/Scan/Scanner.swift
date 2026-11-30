@@ -24,6 +24,9 @@ final class PhotoScanner: ObservableObject {
     /// When the photos to check were counted (used for the time-left estimate), and how many are stored only in iCloud.
     @Published private(set) var startedAt: Date?
     @Published private(set) var cloudWaiting = 0
+    /// The scan's second step (finishing the learned-score fingerprints): how many photos, how many done.
+    @Published private(set) var extrasTotal = 0
+    @Published private(set) var extrasDone = 0
 
     /// Photos checked so far in this scan, counted one by one from the workers (`done` only moves every 50).
     /// The background task reports this to iOS every second, which treats a task whose progress stalls as stuck.
@@ -80,7 +83,7 @@ final class PhotoScanner: ObservableObject {
         if mode == .aww && !library.hadSavedData { UserDefaults.standard.set(true, forKey: firstScanKey) }
         isScanning = true
         updateAwake()
-        startedAt = nil; cloudWaiting = 0
+        startedAt = nil; cloudWaiting = 0; extrasTotal = 0; extrasDone = 0
         total = 0; done = 0                            // so no stale "x of y" shows before counting finishes
         live.reset()
         hasScanned = true
@@ -141,22 +144,29 @@ final class PhotoScanner: ObservableObject {
         let changes = self.changes
         let me = self
         let mode = self.mode
+        // Photos scored in an earlier (stopped) scan that still wait for the second step.
+        let pendingExtras: [String: PhotoScore] = library.photos.filter { $0.value.featBase != nil }
+        let deferExtras = mode == .aww
         let needPlace = Set(library.photos.values.filter { $0.locChecked != true && ($0.raw != nil || $0.soft != nil) }.map(\.id))
         // When each photo was last read, so one edited in Photos since then is read again (an edit can change what's in it).
         let lastRead: [String: Date?] = library.photos.mapValues { $0.readAt }
         queue.async {
             let opts = PHFetchOptions()
             opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+            // Screenshots are left out of the fetch itself: never counted, never loaded, never stored.
+            opts.predicate = NSPredicate(format: "mediaType == %d AND (mediaSubtypes & %d) == 0",
+                                         PHAssetMediaType.image.rawValue, PHAssetMediaSubtype.photoScreenshot.rawValue)
             opts.includeHiddenAssets = false   // the Hidden album is never looked at
             let assets = PHAsset.fetchAssets(with: opts)
             changes.watch(assets)
             var todo: [PHAsset] = []
+            var resume: [ExtraJob] = []
             var alive = Set<String>()
             // Where each photo already on file was taken (read from the photo's details: quick, no image needed).
             var places: [String: CLLocationCoordinate2D?] = [:]
             assets.enumerateObjects { a, _, _ in
                 alive.insert(a.localIdentifier)
+                if let p = pendingExtras[a.localIdentifier], let b = p.featBase { resume.append(ExtraJob(a, b, p.subjectBox)) }
                 if !known.contains(a.localIdentifier) { todo.append(a) }
                 else if let r = lastRead[a.localIdentifier],
                         Library.editedSinceRead(r, a.modificationDate, adjusted: r == nil && a.hasAdjustments) { todo.append(a) }
@@ -168,6 +178,9 @@ final class PhotoScanner: ObservableObject {
             // Favorites first, then newest (the fetch is already newest-first, and this keeps that order within each group),
             // so the photos most likely to matter are ranked earliest and show up while the rest of the scan runs.
             todo = todo.filter { $0.isFavorite } + todo.filter { !$0.isFavorite }
+            // Photos about to be read again get a fresh first step, so they aren't also resumed.
+            let todoIDs = Set(todo.map(\.localIdentifier))
+            resume = resume.filter { !todoIDs.contains($0.asset.localIdentifier) }
             if !places.isEmpty { let found = places; Task { @MainActor in library.setPlaces(found) } }
             // Includes photos moved to the Hidden album since the last scan: their records are dropped. With
             // Limited access, photos outside the selection only look gone: they're kept, just not listed.
@@ -196,6 +209,7 @@ final class PhotoScanner: ObservableObject {
                 ? 1 : Analyzer.inBackground.value ? 2   // gentler while the app is closed (on battery, CPU only)
                 : 6   // six photos at a time while the app is open
             let collector = Collector()
+            let extraJobs = ExtraJobs()
             let live = me.live
             func post(_ r: PhotoScore?) {
                 // Move the counter every 10 photos (the saved batches are 50), so it never looks stuck.
@@ -218,8 +232,10 @@ final class PhotoScanner: ObservableObject {
                         let manager = PHImageManager()
                         for k in stride(from: lane, to: list.count, by: lanes) {
                             if flag.isCancelled { return }
-                            switch analyzePhoto(list[k], analyzer: analyzer, manager: manager, network: network, ranked: ranked, restamp: restamp, mode: mode) {
-                            case .done(let r): post(r)
+                            switch analyzePhoto(list[k], analyzer: analyzer, manager: manager, network: network, ranked: ranked, restamp: restamp, mode: mode, deferExtras: deferExtras) {
+                            case .done(let r):
+                                if let r, let b = r.featBase { extraJobs.add(ExtraJob(list[k], b, r.subjectBox)) }
+                                post(r)
                             case .inCloud: deferred.add(list[k])
                             }
                         }
@@ -232,12 +248,52 @@ final class PhotoScanner: ObservableObject {
             let waiting = cloudOnly.count
             Task { @MainActor in me.cloudWaiting = waiting }
             if !flag.isCancelled && !cloudOnly.isEmpty { _ = runPass(cloudOnly, network: true, lanes: PhotoScanner.cloudLanes(lowPower: workers == 1)) }
-            let (batch, checked) = collector.drain()
+            let (firstBatch, checked) = collector.drain()
+            var batch = firstBatch
+
+            // Second step: the slower measurements for the learned score, for the photos that got a first-step result.
+            // The ranking is already usable by now; the learned score fills in as these finish.
+            let jobs = extraJobs.items + resume
+            if !flag.isCancelled && !jobs.isEmpty {
+                let early = batch
+                batch = []   // handed over now, not again at the end
+                Task { @MainActor in library.add(early) }   // first-step results are in the library before the second step starts
+                let results = ExtraResults()
+                func runExtras(_ list: [ExtraJob], network: Bool, lanes: Int) -> [ExtraJob] {
+                    let later = ExtraJobs()
+                    let group = DispatchGroup()
+                    for lane in 0..<lanes {
+                        group.enter()
+                        DispatchQueue.global(qos: .utility).async {
+                            defer { group.leave() }
+                            let analyzer = Analyzer()
+                            let manager = PHImageManager()
+                            for k in stride(from: lane, to: list.count, by: lanes) {
+                                if flag.isCancelled { return }
+                                let j = list[k]
+                                let o = completeFingerprint(j.asset, base: j.base, subjectBox: j.box, analyzer: analyzer,
+                                                            manager: manager, network: network)
+                                if case .inCloud = o { later.add(j) }
+                                live.add()   // keeps iOS's background task seeing progress
+                                if let (d, f, n) = results.add(o) { Task { @MainActor in library.setFeats(done: d, failed: f); me.extrasDone = max(me.extrasDone, n) } }
+                            }
+                        }
+                    }
+                    group.wait()
+                    return later.items
+                }
+                let total = jobs.count
+                Task { @MainActor in me.extrasTotal = total; me.extrasDone = 0 }
+                let inCloud = runExtras(jobs, network: false, lanes: workers)
+                if !flag.isCancelled && !inCloud.isEmpty { _ = runExtras(inCloud, network: true, lanes: PhotoScanner.cloudLanes(lowPower: workers == 1)) }
+                let (d, f, _) = results.drain()
+                Task { @MainActor in library.setFeats(done: d, failed: f) }
+            }
 
             let out = batch, n = checked
             Task { @MainActor in
                 library.add(out); library.finishScan()
-                me.done = n; me.isScanning = false; me.cloudWaiting = 0
+                me.done = n; me.isScanning = false; me.cloudWaiting = 0; me.extrasTotal = 0; me.extrasDone = 0
                 if !flag.isCancelled { UserDefaults.standard.set(false, forKey: me.firstScanKey) }
                 me.updateAwake()
                 me.stoppedEarly = flag.isCancelled
@@ -412,7 +468,8 @@ enum PhotoOutcome { case done(PhotoScore?), inCloud }
 
 /// Analyzes one photo. With `network` off, a photo kept only in iCloud comes back as `.inCloud` for a later pass.
 func analyzePhoto(_ asset: PHAsset, analyzer: Analyzer, manager: PHImageManager, network: Bool,
-                  ranked: Set<String>, restamp: [String: PhotoScore] = [:], mode: AppMode = .aww) -> PhotoOutcome {
+                  ranked: Set<String>, restamp: [String: PhotoScore] = [:], mode: AppMode = .aww,
+                  deferExtras: Bool = false) -> PhotoOutcome {
     /// Awwbum scores the kids; AwwSnap scores the grown-ups.
     func score(_ s: Signals) -> (raw: Double?, excluded: String?) { mode == .snap ? SnapScorer.score(s) : Scorer.score(s) }
     /// AwwSnap: on its list, scored or kept with a soft score (swimwear, bare chest).
@@ -445,6 +502,7 @@ func analyzePhoto(_ asset: PHAsset, analyzer: Analyzer, manager: PHImageManager,
         // they're analyzed like any other photo and listed, and Claude decides.
         let verdict = signals.isScreenshot ? nil : Provenance.verdict(fileInfo(asset, manager: manager))
         var records: [FaceRecord]? = []
+        var extrasDeferred = false
         if !signals.isScreenshot {
             let req = PHImageRequestOptions()
             req.deliveryMode = .highQualityFormat   // one callback, at the 768 px size asked for
@@ -480,11 +538,15 @@ func analyzePhoto(_ asset: PHAsset, analyzer: Analyzer, manager: PHImageManager,
             }
             signals = measured
             if mode == .snap ? snapListed(measured) : (Scorer.score(measured).raw != nil || Scorer.softScore(measured) != nil || Scorer.poolScore(measured) != nil) {
-                signals.scenePrint = analyzer.scenePrint(cg, orientation: CGImagePropertyOrientation(img.imageOrientation))
-                let ex = analyzer.learningExtras(cg, orientation: CGImagePropertyOrientation(img.imageOrientation), subject: measured.subject)
-                signals.aesthetic = ex.aesthetic; signals.isUtility = ex.utility
-                // AwwSnap leaves the face picture out of its learning: it learns what makes a good photo, never what someone looks like.
-                signals.faceShape = ex.shape; signals.facePrint = mode == .snap ? [] : ex.facePrint; signals.poseAndFocus = ex.poseAndFocus
+                if deferExtras {
+                    extrasDeferred = true   // the slower measurements for the learned score are made in the scan's second step
+                } else {
+                    signals.scenePrint = analyzer.scenePrint(cg, orientation: CGImagePropertyOrientation(img.imageOrientation))
+                    let ex = analyzer.learningExtras(cg, orientation: CGImagePropertyOrientation(img.imageOrientation), subject: measured.subject)
+                    signals.aesthetic = ex.aesthetic; signals.isUtility = ex.utility
+                    // AwwSnap leaves the face picture out of its learning: it learns what makes a good photo, never what someone looks like.
+                    signals.faceShape = ex.shape; signals.facePrint = mode == .snap ? [] : ex.facePrint; signals.poseAndFocus = ex.poseAndFocus
+                }
             }
             // Who's Who's face prints are made only after you turn Who's Who on.
             // Who's Who's face prints are made only after you turn Who's Who on, for photos on the list.
@@ -543,8 +605,80 @@ func analyzePhoto(_ asset: PHAsset, analyzer: Analyzer, manager: PHImageManager,
                                     face: signals.facePrint.isEmpty ? Data() : People.embed(signals.facePrint, dims: Learner.faceDims),
                                     content: Learner.contentBytes(signals.content))
         }
+        if extrasDeferred, let base = raw ?? p.soft {
+            // Everything but the slower measurements; completeFingerprint finishes it. `feat` stays empty until then.
+            p.featBase = Learner.encode(signals: Learner.signals(signals, apple: base), scene: Data(), face: Data(),
+                                        content: Learner.contentBytes(signals.content))
+            p.subjectBox = signals.subject?.box
+        }
         return .done(p)
     }
+}
+
+/// The scan's second step for one photo scored without its slower measurements: reads the photo again (small size),
+/// measures what the first step left out, and returns the finished fingerprint.
+enum ExtrasOutcome { case done(String, Data), failed(String), inCloud, retryLater }
+
+func completeFingerprint(_ asset: PHAsset, base: Data, subjectBox: [Double]?, analyzer: Analyzer,
+                         manager: PHImageManager, network: Bool) -> ExtrasOutcome {
+    let id = asset.localIdentifier
+    let req = PHImageRequestOptions()
+    req.deliveryMode = .highQualityFormat
+    req.resizeMode = .fast
+    req.isNetworkAccessAllowed = network
+    let got = LoadedImage()
+    let sem = DispatchSemaphore(value: 0)
+    let rid = manager.requestImage(for: asset, targetSize: CGSize(width: 768, height: 768),
+                                   contentMode: .aspectFit, options: req) { img, info in
+        got.set(img, inCloud: (info?[PHImageResultIsInCloudKey] as? Bool) ?? false)
+        sem.signal()
+    }
+    if sem.wait(timeout: .now() + 20) == .timedOut { manager.cancelImageRequest(rid); return .retryLater }
+    if got.image == nil && !network { return .inCloud }
+    guard let img = got.image, let cg = img.cgImage else { return .failed(id) }
+    let o = CGImagePropertyOrientation(img.imageOrientation)
+    let scene = analyzer.scenePrint(cg, orientation: o)
+    guard !scene.isEmpty else { return .failed(id) }   // same as a single-pass scan: no fingerprint when the whole-photo print fails
+    var subject: FaceSignal? = nil
+    if let b = subjectBox, b.count == 4 { var f = FaceSignal(); f.box = b; subject = f }
+    let ex = analyzer.learningExtras(cg, orientation: o, subject: subject)
+    guard let feat = Learner.completing(base, aesthetic: ex.aesthetic, utility: ex.utility, shape: ex.shape,
+                                        pose: ex.poseAndFocus, scene: People.embed(scene, dims: Learner.sceneDims),
+                                        face: ex.facePrint.isEmpty ? Data() : People.embed(ex.facePrint, dims: Learner.faceDims))
+    else { return .failed(id) }
+    return .done(id, feat)
+}
+
+/// Photos waiting for the scan's second step, and the finished results handed to the library in batches.
+final class ExtraJob { let asset: PHAsset; let base: Data; let box: [Double]?
+    init(_ a: PHAsset, _ b: Data, _ x: [Double]?) { asset = a; base = b; box = x } }
+
+final class ExtraJobs: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [ExtraJob] = []
+    func add(_ j: ExtraJob) { lock.lock(); list.append(j); lock.unlock() }
+    var items: [ExtraJob] { lock.lock(); defer { lock.unlock() }; return list }
+}
+
+final class ExtraResults: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done: [String: Data] = [:]
+    private var failed: [String] = []
+    private var count = 0
+    /// Adds one result; returns a batch to hand over every 50.
+    func add(_ o: ExtrasOutcome) -> ([String: Data], [String], Int)? {
+        lock.lock(); defer { lock.unlock() }
+        switch o {
+        case .done(let id, let f): done[id] = f; count += 1
+        case .failed(let id): failed.append(id); count += 1
+        case .inCloud, .retryLater: return nil
+        }
+        guard count % 50 == 0 else { return nil }
+        let out = (done, failed, count); done = [:]; failed = []
+        return out
+    }
+    func drain() -> ([String: Data], [String], Int) { lock.lock(); defer { lock.unlock() }
+        let out = (done, failed, count); done = [:]; failed = []; return out }
 }
 
 /// Gathers results from the workers and hands them to the library 50 at a time.

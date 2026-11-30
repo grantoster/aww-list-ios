@@ -80,6 +80,10 @@ struct PhotoScore: Codable, Hashable, Identifiable {
     var softChecked: Bool? = nil
     /// On-device fingerprint for the learned score (Learner.encode), for photos on the list or offered to Claude.
     var feat: Data? = nil
+    /// Awwbum's two-step scan: the fingerprint without the slower measurements (photo-quality score, face shape, pose and focus,
+    /// whole-photo and face prints), plus where the main face is. The scan's second step completes it into `feat` and clears both.
+    var featBase: Data? = nil
+    var subjectBox: [Double]? = nil
     /// True once the fingerprint was attempted (so a photo whose whole-scene print fails isn't retried forever).
     var featChecked: Bool? = nil
     /// 2 once this photo was analyzed under "Apple flags, Claude decides" (provenance-flagged photos are fully

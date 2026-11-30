@@ -1473,6 +1473,17 @@ final class Library: ObservableObject {
         Shared.places.nameTowns(self)
     }
 
+    /// The scan's second step: finished fingerprints for photos scored without them (`done`), and photos whose
+    /// fingerprint can't be made (`failed`, given up on, as when the whole-photo print fails in a single pass).
+    func setFeats(done: [String: Data], failed: [String]) {
+        for (id, f) in done where photos[id] != nil {
+            photos[id]?.feat = f; photos[id]?.featBase = nil; photos[id]?.subjectBox = nil
+        }
+        for id in failed where photos[id] != nil { photos[id]?.featBase = nil; photos[id]?.subjectBox = nil }
+        unsaved += done.count + failed.count
+        rebuildSoon(); saveSoon()
+    }
+
     /// Undoes setting a face aside (it can be asked about again).
     func unignoreFace(_ photo: String, _ face: FaceRecord) {
         let k = Library.faceKey(photo, face)

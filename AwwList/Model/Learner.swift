@@ -177,6 +177,23 @@ enum Learner {
         return d
     }
 
+    /// Completes a fingerprint that was made without the slower measurements (`PhotoScore.featBase`): the same bytes
+    /// `encode` gives when everything is measured in one go. Nil if `base` isn't a fingerprint of the current size.
+    static func completing(_ base: Data, aesthetic: Double?, utility: Bool, shape: [Double], pose: [Double],
+                           scene: Data, face: Data) -> Data? {
+        guard base.count == featureCount else { return nil }
+        let bytes = [UInt8](base)
+        var sig = bytes.prefix(signalCount).map { Float($0) / 255 }
+        func clamp(_ v: Double) -> Float { Float(min(1, max(0, v))) }
+        sig[12] = clamp(((aesthetic ?? 0) + 1) / 2)
+        sig[13] = aesthetic != nil ? 1 : 0
+        sig[14] = utility ? 1 : 0
+        for i in 0..<6 { sig[15 + i] = clamp(i < shape.count ? shape[i] : 0) }
+        for i in 0..<9 { sig[21 + i] = clamp(i < pose.count ? pose[i] : 0) }
+        let content = Data(bytes[(signalCount + sceneDims + faceDims)...])
+        return encode(signals: sig, scene: scene, face: face, content: content)
+    }
+
     static func decode(_ d: Data) -> [Double]? {
         guard d.count == featureCount else { return nil }
         let bytes = [UInt8](d)

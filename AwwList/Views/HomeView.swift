@@ -784,7 +784,9 @@ struct ScanBanner: View {
             // One slim line; tap for the details.
             Button { withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() } } label: {
                 HStack(spacing: 8) {
-                    Text("Checking photos… \(scanner.done.formatted()) of \(scanner.total.formatted())")
+                    Text(scanner.extrasTotal > 0
+                         ? "Fine-tuning your ranking… \(scanner.extrasDone.formatted()) of \(scanner.extrasTotal.formatted())"
+                         : "Checking photos… \(scanner.done.formatted()) of \(scanner.total.formatted())")
                         .font(.footnote.bold()).foregroundStyle(.primary)
                     Spacer(minLength: 4)
                     Image(systemName: expanded ? "chevron.up" : "info.circle").font(.footnote).foregroundStyle(.secondary)
@@ -792,11 +794,12 @@ struct ScanBanner: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint(expanded ? "Hides the details" : "Shows the details")
-            ProgressView(value: Double(scanner.done), total: Double(max(1, scanner.total))).controlSize(.mini)
-            if let left = timeLeft {
+            ProgressView(value: Double(scanner.extrasTotal > 0 ? scanner.extrasDone : scanner.done),
+                         total: Double(max(1, scanner.extrasTotal > 0 ? scanner.extrasTotal : scanner.total))).controlSize(.mini)
+            if scanner.extrasTotal == 0, let left = timeLeft {
                 Text(left + (scanner.cloudWaiting > 0 ? " \(scanner.cloudWaiting.formatted()) more are waiting on iCloud and are checked last." : ""))
                     .font(.caption).foregroundStyle(.secondary)
-            } else if scanner.cloudWaiting > 0 {
+            } else if scanner.extrasTotal == 0 && scanner.cloudWaiting > 0 {
                 Text("\(scanner.cloudWaiting.formatted()) are waiting on iCloud and are checked last.").font(.caption).foregroundStyle(.secondary)
             }
             if expanded {

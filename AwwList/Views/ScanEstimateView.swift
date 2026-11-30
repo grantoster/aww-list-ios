@@ -70,6 +70,9 @@ struct ScanEstimateView: View {
             // A quick count of the photos (not a scan; the Hidden album isn't included).
             let o = PHFetchOptions()
             o.includeHiddenAssets = false
+            // The same fetch the scan uses: screenshots aren't counted.
+            o.predicate = NSPredicate(format: "mediaType == %d AND (mediaSubtypes & %d) == 0",
+                                      PHAssetMediaType.image.rawValue, PHAssetMediaSubtype.photoScreenshot.rawValue)
             photoCount = PHAsset.fetchAssets(with: .image, options: o).count
         }
     }
