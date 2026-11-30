@@ -13,6 +13,9 @@ final class PhotoScanner: ObservableObject {
         get { Set(UserDefaults.standard.stringArray(forKey: mode.key("suspectGone")) ?? []) }
         set { UserDefaults.standard.set(newValue.isEmpty ? nil : Array(newValue), forKey: mode.key("suspectGone")) }
     }
+    /// iCloud downloads in flight at once: they wait on the network rather than the processor, so more run in parallel;
+    /// back to four in Low Power Mode or when the iPhone is hot.
+    static func cloudLanes(lowPower: Bool) -> Int { lowPower ? 4 : 8 }
     let mode: AppMode
     init(mode: AppMode = .aww) { self.mode = mode }
     @Published private(set) var isScanning = false
@@ -162,6 +165,9 @@ final class PhotoScanner: ObservableObject {
                     places[a.localIdentifier] = c.flatMap { CLLocationCoordinate2DIsValid($0) && ($0.latitude != 0 || $0.longitude != 0) ? $0 : nil }
                 }
             }
+            // Favorites first, then newest (the fetch is already newest-first, and this keeps that order within each group),
+            // so the photos most likely to matter are ranked earliest and show up while the rest of the scan runs.
+            todo = todo.filter { $0.isFavorite } + todo.filter { !$0.isFavorite }
             if !places.isEmpty { let found = places; Task { @MainActor in library.setPlaces(found) } }
             // Includes photos moved to the Hidden album since the last scan: their records are dropped. With
             // Limited access, photos outside the selection only look gone: they're kept, just not listed.
@@ -183,7 +189,7 @@ final class PhotoScanner: ObservableObject {
             }
 
             // Several photos are analyzed at once (six workers while the app is open). Photos already on the phone go first;
-            // ones stored only in iCloud ("Optimize iPhone Storage") are downloaded afterwards, four at a time.
+            // ones stored only in iCloud ("Optimize iPhone Storage") are downloaded afterwards, eight at a time (downloads wait on the network, not the processor).
             // Gentler on battery and heat: one photo at a time in Low Power Mode or when the iPhone is hot.
             let pi = ProcessInfo.processInfo
             let workers = pi.isLowPowerModeEnabled || pi.thermalState == .serious || pi.thermalState == .critical
@@ -225,7 +231,7 @@ final class PhotoScanner: ObservableObject {
             let cloudOnly = runPass(todo, network: false, lanes: workers)
             let waiting = cloudOnly.count
             Task { @MainActor in me.cloudWaiting = waiting }
-            if !flag.isCancelled && !cloudOnly.isEmpty { _ = runPass(cloudOnly, network: true, lanes: 4) }
+            if !flag.isCancelled && !cloudOnly.isEmpty { _ = runPass(cloudOnly, network: true, lanes: PhotoScanner.cloudLanes(lowPower: workers == 1)) }
             let (batch, checked) = collector.drain()
 
             let out = batch, n = checked
